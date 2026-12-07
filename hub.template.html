@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PV Sort</title>
+<meta name="description" content="検索結果や記事一覧のURLを登録すると、全ページを集めてPV（閲覧数）順に並べ替えて表示するテンプレートツール。">
+<meta name="referrer" content="no-referrer">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f4f0,#121212);--card:light-dark(#fff,#1d1d1d);--ink:light-dark(#1a1a1a,#ececec);--sub:light-dark(#6a6a6a,#9a9a9a);--line:light-dark(#e2ded6,#2e2e2e);--acc:#e8862a;--acc-ink:#1a1206}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"Noto Sans JP",sans-serif;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:16px 12px 48px}
+h1{font-size:26px;line-height:1.15;margin:4px 4px 12px}
+h2{font-size:18px;margin:28px 4px 10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px}
+label.f{display:block;font-size:14px;color:var(--sub);margin:12px 0 6px}
+input[type=url],input[type=search],input[type=text],select{width:100%;font-size:16px;padding:11px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);min-height:48px}
+input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.q{display:flex;gap:8px}
+.q input{flex:1}
+.btn{min-height:48px;padding:0 18px;border-radius:12px;border:0;background:var(--acc);color:var(--acc-ink);font-weight:700;font-size:16px;flex:none}
+.btn:disabled{opacity:.4}
+.btn.sub{background:none;border:1px solid var(--line);color:var(--ink);font-weight:400}
+.seg{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.seg button{flex:1;min-height:40px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font-size:14px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.st{font-size:13px;color:var(--sub);margin:12px 4px 0;min-height:1.6em}
+.bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
+.bar .seg{margin:0;flex:1}
+.bar label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--sub);min-height:40px;padding:0 6px}
+input[type=checkbox]{width:20px;height:20px}
+ol.res{list-style:none;margin:0;padding:0}
+ol.res li{border-bottom:1px solid var(--line)}
+ol.res a{display:grid;grid-template-columns:2.2em 120px 1fr;gap:10px;padding:10px 4px;color:var(--ink);text-decoration:none;align-items:start}
+ol.res .r{color:var(--sub);font-weight:700;text-align:right;padding-top:2px}
+ol.res img{width:120px;aspect-ratio:16/9;object-fit:cover;border-radius:6px;background:var(--line);display:block}
+ol.res .t{font-size:15px;line-height:1.45;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+ol.res .m{font-size:13px;color:var(--acc);margin-top:4px;font-variant-numeric:tabular-nums;font-weight:700}
+.nothumb ol.res a{grid-template-columns:2.2em 1fr}
+.nothumb ol.res img{display:none}
+@media(max-width:420px){ol.res a{grid-template-columns:1.8em 96px 1fr;gap:8px}ol.res img{width:96px}ol.res .t{font-size:14px}}
+.empty{color:var(--sub);font-size:14px;padding:16px 4px}
+.hint{font-size:13px;color:var(--sub);margin:6px 0 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:999px;overflow:hidden;max-width:100%}
+.chip span{padding:6px 4px 6px 12px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip button{border:0;background:none;color:var(--sub);padding:6px 12px 6px 6px;min-height:36px;font-size:15px}
+details{margin-top:10px}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:700}
+.copy{display:flex;gap:8px;align-items:center;margin:10px 0}
+.copy button{min-height:44px;padding:0 14px;border-radius:10px;border:0;background:var(--ink);color:var(--bg);font-size:14px;font-weight:700;flex:none}
+.copy span{font-size:13px;color:var(--sub)}
+textarea{width:100%;height:72px;font:12px/1.4 ui-monospace,monospace;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--sub);padding:8px}
+.note{font-size:14px;color:var(--sub)}
+code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:0 4px;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<main>
+<h1>PV Sort</h1>
+
+<section class="card" aria-label="検索">
+  <select id="site" aria-label="対象"></select>
+  <form class="q" id="qf" style="margin-top:8px">
+    <input type="search" id="kw" enterkeyhint="search" autocomplete="off" placeholder="キーワード" aria-label="キーワード">
+    <button class="btn" id="run" type="submit">検索</button>
+  </form>
+  <div class="seg" role="group" aria-label="取得ページ数の上限">
+    <button type="button" data-max="10">10ページ</button>
+    <button type="button" data-max="30">30ページ</button>
+    <button type="button" data-max="100">100ページ</button>
+  </div>
+  <p class="st" id="st" aria-live="polite"></p>
+</section>
+
+<section id="out" hidden>
+  <div class="bar">
+    <div class="seg" role="group" aria-label="並び順">
+      <button type="button" data-sort="pv" aria-pressed="true">PV順</button>
+      <button type="button" data-sort="orig" aria-pressed="false">掲載順</button>
+    </div>
+    <label><input type="checkbox" id="th" checked> 画像</label>
+  </div>
+  <ol class="res" id="res"></ol>
+</section>
+
+<h2>設定</h2>
+<div class="card">
+  <p class="note" style="margin-top:0">設定はこの端末のブラウザにだけ保存されます。</p>
+  <label class="f" for="relay">中継サーバーのURL</label>
+  <input type="url" id="relay" inputmode="url" autocomplete="off" placeholder="https://pv-sort-relay.example.workers.dev">
+  <p class="hint">ブラウザから直接読めないページを取得するためのCloudflare Workersです。ソースはこのリポジトリの <code>worker/</code> にあります。</p>
+  <label class="f" for="nu">一覧ページのURLを追加</label>
+  <div class="q">
+    <input type="url" id="nu" inputmode="url" autocomplete="off" placeholder="https://example.com/?s={q}">
+    <button class="btn sub" id="add" type="button">追加</button>
+  </div>
+  <p class="hint">キーワードが入る部分を <code>{q}</code> にします。<code>{q}</code> のないURLはそのページの一覧を並べ替えます。</p>
+  <div class="chips" id="sites"></div>
+
+  <details>
+    <summary>詳細設定（PVがうまく拾えないとき）</summary>
+    <p class="note">通常は「PV 1,234」「1,234 views」「閲覧数 1234」などの表記とページ送りを自動で見つけます。拾えないサイトではCSSセレクタを指定してください。</p>
+    <label class="f" for="c-item">1件分の要素</label>
+    <input type="text" id="c-item" placeholder="例：article.post">
+    <label class="f" for="c-pv">PVの数値がある要素（1件の中）</label>
+    <input type="text" id="c-pv" placeholder="例：.views">
+    <label class="f" for="c-page">2ページ目以降のURL（{n} がページ番号）</label>
+    <input type="text" id="c-page" placeholder="例：https://example.com/page/{n}?s=word">
+  </details>
+
+  <details>
+    <summary>中継サーバーなしで使う（ブックマークレット）</summary>
+    <p class="note">対象のページを開いてから、このコードを登録したブックマークを実行すると、そのページの上でPV順の一覧を表示します。iPhoneはブックマークを編集してアドレスに貼り付け、Androidはアドレスバーにブックマーク名を入力して実行します。</p>
+    <div class="copy"><button type="button" id="cp-bm">コードをコピー</button><span id="cp-st" aria-live="polite"></span></div>
+    <textarea id="bm" readonly aria-label="ブックマークレットのコード"></textarea>
+  </details>
+</div>
+</main>
+
+<script>
+{
+__CORE__
+const SRC = __SRC__;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const S = Object.assign({ relay: '', sites: [], cur: 0, item: '', pv: '', page: '', max: 30, thumbs: true }, store.get('pvsort', {}));
+const save = () => store.set('pvsort', S);
+const cfg = () => ({ item: S.item.trim(), pv: S.pv.trim(), page: S.page.trim() });
+const host = u => { try { return new URL(u.replace('{q}', 'q')).hostname.replace(/^www\./, ''); } catch { return u; } };
+
+/* 設定 */
+$('relay').value = S.relay;
+$('relay').addEventListener('input', e => { S.relay = e.target.value.trim(); save(); paintForm(); });
+['item', 'pv', 'page'].forEach(k => {
+  $('c-' + k).value = S[k];
+  $('c-' + k).addEventListener('input', e => { S[k] = e.target.value; save(); paintCode(); });
+});
+const paintSites = () => {
+  $('sites').innerHTML = '';
+  $('site').innerHTML = '';
+  S.sites.forEach((u, i) => {
+    const o = document.createElement('option'); o.value = i; o.textContent = host(u) + (u.includes('{q}') ? '' : '（一覧）'); $('site').appendChild(o);
+    const c = document.createElement('span'); c.className = 'chip';
+    const s = document.createElement('span'); s.textContent = u;
+    const d = document.createElement('button'); d.type = 'button'; d.textContent = '×'; d.setAttribute('aria-label', host(u) + 'を削除');
+    d.addEventListener('click', () => { S.sites.splice(i, 1); S.cur = 0; save(); paintSites(); });
+    c.append(s, d); $('sites').appendChild(c);
+  });
+  if (!S.sites.length) { const o = document.createElement('option'); o.textContent = '設定で一覧ページのURLを追加してください'; $('site').appendChild(o); }
+  $('site').value = String(Math.min(S.cur, Math.max(0, S.sites.length - 1)));
+  paintForm();
+};
+$('add').addEventListener('click', () => {
+  const u = $('nu').value.trim();
+  if (!/^https?:\/\/\S+$/i.test(u)) { $('nu').focus(); return; }
+  S.sites = [u, ...S.sites.filter(x => x !== u)].slice(0, 12); S.cur = 0; save();
+  $('nu').value = ''; paintSites();
+});
+$('site').addEventListener('change', e => { S.cur = +e.target.value || 0; save(); paintForm(); });
+
+const curUrl = () => S.sites[S.cur] || '';
+const paintForm = () => {
+  const u = curUrl();
+  $('kw').hidden = !!u && !u.includes('{q}');
+  $('run').textContent = $('kw').hidden ? '一覧を取得' : '検索';
+  $('run').disabled = !u || !S.relay;
+  if (!S.relay || !u) $('st').textContent = '最初に下の「設定」で中継サーバーと一覧ページのURLを登録してください。';
+  else if (!busy) $('st').textContent = '';
+};
+
+/* 取得ページ数 */
+const segs = [...document.querySelectorAll('[data-max]')];
+const paintSeg = () => segs.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.max === S.max)));
+segs.forEach(b => b.addEventListener('click', () => { S.max = +b.dataset.max; save(); paintSeg(); }));
+
+/* 結果 */
+let items = [], sortBy = 'pv', busy = false;
+const render = () => {
+  const list = sortBy === 'pv' ? [...items].sort((a, b) => b.pv - a.pv) : items;
+  const ol = $('res'); ol.innerHTML = '';
+  if (!list.length) { ol.innerHTML = '<li class="empty">該当する記事がありませんでした。</li>'; return; }
+  const frag = document.createDocumentFragment();
+  list.forEach((x, i) => {
+    const li = document.createElement('li');
+    const a = document.createElement('a'); a.href = x.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
+    const r = document.createElement('span'); r.className = 'r'; r.textContent = i + 1;
+    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.referrerPolicy = 'no-referrer'; if (x.img) img.src = x.img;
+    const d = document.createElement('div');
+    const t = document.createElement('div'); t.className = 't'; t.textContent = x.title || x.href;
+    const m = document.createElement('div'); m.className = 'm'; m.textContent = 'PV ' + x.pv.toLocaleString();
+    d.append(t, m); a.append(r, img, d); li.appendChild(a); frag.appendChild(li);
+  });
+  ol.appendChild(frag);
+};
+document.querySelectorAll('[data-sort]').forEach(b => b.addEventListener('click', () => {
+  sortBy = b.dataset.sort;
+  document.querySelectorAll('[data-sort]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  render();
+}));
+$('th').checked = S.thumbs;
+document.body.classList.toggle('nothumb', !S.thumbs);
+$('th').addEventListener('change', e => { S.thumbs = e.target.checked; save(); document.body.classList.toggle('nothumb', !S.thumbs); });
+
+const fetchDoc = async u => {
+  const r = await fetch(S.relay.replace(/\/$/, '') + '/?url=' + encodeURIComponent(u));
+  if (!r.ok) throw new Error(r.status === 403 ? '中継サーバーがこのURLを許可していません（403）' : '取得に失敗しました（' + r.status + '）');
+  return { doc: new DOMParser().parseFromString(await r.text(), 'text/html'), base: r.headers.get('X-Final-URL') || u };
+};
+
+$('qf').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (busy) return;
+  const tpl = curUrl();
+  const kw = $('kw').value.trim();
+  if (!tpl || !S.relay) return;
+  if (tpl.includes('{q}') && !kw) { $('kw').focus(); return; }
+  $('kw').blur();
+  const url = tpl.replace('{q}', encodeURIComponent(kw));
+  busy = true; $('run').disabled = true;
+  $('st').textContent = '読み込み中…';
+  try {
+    const res = await pvCore(cfg()).collect({
+      firstUrl: url, max: S.max, fetchDoc,
+      onProgress: (d, t, c) => { $('st').textContent = `取得中… ${d}/${t === Infinity ? '?' : t}ページ（${c}件）`; }
+    });
+    items = res.items;
+    $('out').hidden = false; render();
+    $('st').textContent = items.length
+      ? `${items.length}件（${res.pages}ページ取得）` + (res.cut ? `。上限${S.max}ページで打ち切りました` : '')
+      : 'PVの数値が見つかりませんでした。設定の「詳細設定」でセレクタを指定してください。';
+  } catch (err) {
+    $('st').textContent = 'エラー：' + (err.message === 'Failed to fetch' ? '中継サーバーに接続できません。URLを確認してください。' : err.message);
+  } finally { busy = false; $('run').disabled = false; }
+});
+
+/* ブックマークレット */
+const paintCode = () => { $('bm').value = 'javascript:' + encodeURIComponent(SRC.replace('__CFG__', () => JSON.stringify(cfg()))).replace(/'/g, '%27'); };
+$('cp-bm').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('bm').value); $('cp-st').textContent = 'コピーしました'; }
+  catch { $('bm').focus(); $('bm').select(); $('cp-st').textContent = '選択しました。長押しでコピーしてください'; }
+});
+
+paintSeg(); paintSites(); paintCode();
+}
+</script>
+</body>
+</html>
