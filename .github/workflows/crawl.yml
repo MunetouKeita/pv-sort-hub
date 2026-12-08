@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '23 */6 * * *'   # 6時間ごと（UTC）
   workflow_dispatch:
+    inputs:
+      backfill:
+        description: '初回取り込みで今回進めるページ数（D1の書き込み枠：1ページ≒30行、1日10万行まで）'
+        required: false
+        default: '600'
 
 concurrency:
   group: crawl
@@ -34,3 +39,4 @@ jobs:
           API_BASE: ${{ secrets.API_BASE }}
           INGEST_KEY: ${{ secrets.INGEST_KEY }}
           SITE_CFG: ${{ secrets.SITE_CFG }}
+          BACKFILL: ${{ inputs.backfill || '600' }}

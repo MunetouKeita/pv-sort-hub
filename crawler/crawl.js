@@ -62,6 +62,7 @@ const api = async (p, opt = {}) => {
   const pages = [];
   for (let n = 1; n <= Math.min(HEAD, last); n++) pages.push(n);
   let mode, from, to;
+  const prev = { backfillNext: state.backfillNext, rotNext: state.rotNext };
   if (state.backfillNext > 0) {
     mode = 'backfill'; from = Math.max(HEAD + 1, state.backfillNext - 3); to = Math.min(last, from + BACKFILL - 1);
     state.backfillNext = to >= last ? 0 : to + 1;
@@ -75,7 +76,7 @@ const api = async (p, opt = {}) => {
   // 掲載順キー：先頭は今回の時刻から、それ以外は初回の基準時刻から、並び順の分だけ引く
   const perPage = core.parse(first.doc, first.base).length || 10;
   first.close();
-  let buf = [], sent = 0, changed = 0, fetched = 0, failed = 0, found = 0;
+  let buf = [], sent = 0, changed = 0, fetched = 0, failed = 0, found = 0, ingestErr = '', minFailed = Infinity;
   const flush = async (force) => {
     while (buf.length >= 200 || (force && buf.length)) {
       const chunk = buf.splice(0, 200);
@@ -95,15 +96,25 @@ const api = async (p, opt = {}) => {
         items.forEach((x, i) => buf.push({ url: x.href, title: x.title, img: x.img, pv: x.pv, ord: base - ((n - 1) * perPage + i) }));
         found += items.length; fetched++;
         await flush(false);
-      } catch (e) { failed++; }
+      } catch (e) {
+        failed++;
+        if (/^API /.test(e.message)) ingestErr = e.message.replace(/\S+\s/, '');
+        else if (n > HEAD) minFailed = Math.min(minFailed, n);
+      }
       await sleep(300);
     }
   };
   await Promise.all(Array.from({ length: CONC }, worker));
-  await flush(true);
+  try { await flush(true); } catch (e) { failed++; ingestErr = e.message.replace(/\S+\s/, ''); }
+  // 書き込みに失敗したら進み具合を戻し、次回同じ範囲をやり直す（保存済みで変わらない行は書き込まれないので負担は小さい）。
+  // ページの取得だけが失敗したときは、最初に失敗したページから次回やり直す。
+  if (ingestErr) Object.assign(state, prev);
+  else if (minFailed !== Infinity) {
+    if (mode === 'backfill') state.backfillNext = minFailed; else state.rotNext = minFailed;
+  }
   await api('/api/state', { method: 'POST', body: JSON.stringify(state) });
 
   const sec = Math.round((Date.now() - runStart) / 1000);
-  console.log(`mode=${mode} pages=${pages.length} (head ${Math.min(HEAD, last)} + ${from}-${to} of ${last}) fetched=${fetched} failed=${failed} items=${found} sent=${sent} changed=${changed} time=${sec}s next=${mode === 'backfill' ? state.backfillNext : state.rotNext}`);
+  console.log(`mode=${mode} pages=${pages.length} (head ${Math.min(HEAD, last)} + ${from}-${to} of ${last}) fetched=${fetched} failed=${failed} items=${found} sent=${sent} changed=${changed} time=${sec}s next=${mode === 'backfill' ? state.backfillNext : state.rotNext}${ingestErr ? ' ingest_error=' + ingestErr : ''}`);
   if (fetched === 0) process.exit(1);
 })().catch(e => { console.log('error: ' + (e.message || e.name).replace(/https?:\/\/\S+/g, '<url>')); process.exit(1); });
