@@ -58,33 +58,36 @@ function pvCore(CFG) {
     return { last, url: n => pre + n + post };
   };
 
-  // 1ページ目を読み、残りのページを並列で取得して1件ずつ集める
-  const collect = async ({ firstUrl, max, fetchDoc, onProgress }) => {
+  // 1ページ目を読み、残りのページを並列（4本）で取得して1件ずつ集める
+  // max: 取得ページ数の上限（Infinity で無制限）。signal: 中止用の AbortSignal
+  const collect = async ({ firstUrl, max, fetchDoc, onProgress, signal }) => {
     const items = new Map();
     const add = list => list.forEach(x => { if (!items.has(x.href)) items.set(x.href, x); });
-    const first = await fetchDoc(firstUrl);
+    const first = await fetchDoc(firstUrl, signal);
     add(parse(first.doc, first.base));
-    if (!items.size) return { items: [], pages: 1, last: 1, cut: false };
+    if (!items.size) return { items: [], pages: 1, last: 1, cut: false, aborted: false };
     const pg = pager(first.doc, first.base);
     const total = Math.min(pg.last, max);
-    const queue = [];
-    for (let n = 2; n <= total; n++) queue.push(n);
-    let done = 1, stop = false;
+    let next = 2, done = 1, stop = false, fails = 0;
     const worker = async () => {
-      while (queue.length && !stop) {
-        const n = queue.shift();
+      while (!stop && !signal?.aborted && next <= total) {
+        const n = next++;
         try {
-          const r = await fetchDoc(pg.url(n));
+          const r = await fetchDoc(pg.url(n), signal);
           const got = parse(r.doc, r.base);
           if (!got.length && pg.last === Infinity) stop = true;
           add(got);
-        } catch (e) { if (pg.last === Infinity) stop = true; }
+          fails = 0;
+        } catch (e) {
+          if (signal?.aborted) break;
+          if (pg.last === Infinity || ++fails >= 10) stop = true;  // 連続で失敗したら打ち切る
+        }
         done++;
-        onProgress && onProgress(done, total, items.size);
+        onProgress && onProgress(done, total, items.size, items);
       }
     };
     await Promise.all([1, 2, 3, 4].map(worker));
-    return { items: [...items.values()], pages: done, last: pg.last, cut: pg.last > max && !stop };
+    return { items: [...items.values()], pages: done, last: pg.last, cut: pg.last > max && !stop, aborted: !!signal?.aborted };
   };
 
   return { parse, pager, collect };

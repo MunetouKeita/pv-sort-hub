@@ -28,6 +28,9 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .st{font-size:13px;color:var(--sub);margin:12px 4px 0;min-height:1.6em}
 .bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:8px 0}
 .bar .seg{margin:0;flex:1}
+.seg.pages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
+@media(max-width:420px){.seg.pages{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.more{width:100%;margin-top:12px}
 .bar label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--sub);min-height:40px;padding:0 6px}
 input[type=checkbox]{width:20px;height:20px}
 ol.res{list-style:none;margin:0;padding:0}
@@ -62,14 +65,18 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
 <section class="card" aria-label="検索">
   <select id="site" aria-label="対象"></select>
   <form class="q" id="qf" style="margin-top:8px">
-    <input type="search" id="kw" enterkeyhint="search" autocomplete="off" placeholder="キーワード" aria-label="キーワード">
+    <input type="search" id="kw" enterkeyhint="search" autocomplete="off" placeholder="キーワード（空欄で全記事）" aria-label="キーワード">
     <button class="btn" id="run" type="submit">検索</button>
   </form>
-  <div class="seg" role="group" aria-label="取得ページ数の上限">
-    <button type="button" data-max="10">10ページ</button>
-    <button type="button" data-max="30">30ページ</button>
-    <button type="button" data-max="100">100ページ</button>
+  <div class="seg pages" role="group" aria-label="取得ページ数の上限">
+    <button type="button" data-max="10">10</button>
+    <button type="button" data-max="30">30</button>
+    <button type="button" data-max="100">100</button>
+    <button type="button" data-max="300">300</button>
+    <button type="button" data-max="1000">1000</button>
+    <button type="button" data-max="0">無制限</button>
   </div>
+  <p class="hint" id="maxhint"></p>
   <p class="st" id="st" aria-live="polite"></p>
 </section>
 
@@ -82,6 +89,7 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
     <label><input type="checkbox" id="th" checked> 画像</label>
   </div>
   <ol class="res" id="res"></ol>
+  <button type="button" class="btn sub more" id="more" hidden></button>
 </section>
 
 <h2>設定</h2>
@@ -163,28 +171,39 @@ $('add').addEventListener('click', () => {
 $('site').addEventListener('change', e => { S.cur = +e.target.value || 0; save(); paintForm(); });
 
 const curUrl = () => S.sites[S.cur] || '';
-const paintForm = () => {
+const paintForm = (clear = true) => {
   const u = curUrl();
   $('kw').hidden = !!u && !u.includes('{q}');
+  if (busy) return;
   $('run').textContent = $('kw').hidden ? '一覧を取得' : '検索';
   $('run').disabled = !u || !S.relay;
   if (!S.relay || !u) $('st').textContent = '最初に下の「設定」で中継サーバーと一覧ページのURLを登録してください。';
-  else if (!busy) $('st').textContent = '';
+  else if (clear) $('st').textContent = '';
 };
 
 /* 取得ページ数 */
 const segs = [...document.querySelectorAll('[data-max]')];
-const paintSeg = () => segs.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.max === S.max)));
+const paintSeg = () => {
+  segs.forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.max === S.max)));
+  $('maxhint').textContent = '取得ページ数の上限（1ページ≒10件）。' + (S.max === 0
+    ? '無制限は最後のページまで取得します（1秒に約3ページ。数千ページなら20分以上）。途中で「中止」を押すと、そこまでの結果を表示します。'
+    : S.max >= 300 ? '多いほど時間がかかります（300ページで約1分半、1000ページで約5分が目安）。' : '');
+};
 segs.forEach(b => b.addEventListener('click', () => { S.max = +b.dataset.max; save(); paintSeg(); }));
 
 /* 結果 */
-let items = [], sortBy = 'pv', busy = false;
-const render = () => {
-  const list = sortBy === 'pv' ? [...items].sort((a, b) => b.pv - a.pv) : items;
+let items = [], sortBy = 'pv', busy = false, ctrl = null, shown = 0;
+const PAGE = 500;  // 一度に描画する件数（多すぎるとスマホが重くなる）
+const sorted = () => sortBy === 'pv' ? [...items].sort((a, b) => b.pv - a.pv) : items;
+const render = (count = PAGE) => {
+  const list = sorted();
   const ol = $('res'); ol.innerHTML = '';
+  shown = Math.min(count, list.length);
+  $('more').hidden = shown >= list.length;
+  $('more').textContent = `さらに表示（残り${(list.length - shown).toLocaleString()}件）`;
   if (!list.length) { ol.innerHTML = '<li class="empty">該当する記事がありませんでした。</li>'; return; }
   const frag = document.createDocumentFragment();
-  list.forEach((x, i) => {
+  list.slice(0, shown).forEach((x, i) => {
     const li = document.createElement('li');
     const a = document.createElement('a'); a.href = x.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
     const r = document.createElement('span'); r.className = 'r'; r.textContent = i + 1;
@@ -205,36 +224,52 @@ $('th').checked = S.thumbs;
 document.body.classList.toggle('nothumb', !S.thumbs);
 $('th').addEventListener('change', e => { S.thumbs = e.target.checked; save(); document.body.classList.toggle('nothumb', !S.thumbs); });
 
-const fetchDoc = async u => {
-  const r = await fetch(S.relay.replace(/\/$/, '') + '/?url=' + encodeURIComponent(u));
+$('more').addEventListener('click', () => render(shown + PAGE));
+
+const fetchDoc = async (u, signal) => {
+  const r = await fetch(S.relay.replace(/\/$/, '') + '/?url=' + encodeURIComponent(u), { signal });
   if (!r.ok) throw new Error(r.status === 403 ? '中継サーバーがこのURLを許可していません（403）' : '取得に失敗しました（' + r.status + '）');
   return { doc: new DOMParser().parseFromString(await r.text(), 'text/html'), base: r.headers.get('X-Final-URL') || u };
 };
 
+const mmss = ms => { const s = Math.round(ms / 1000); return s < 60 ? s + '秒' : Math.floor(s / 60) + '分' + (s % 60) + '秒'; };
+
 $('qf').addEventListener('submit', async e => {
   e.preventDefault();
-  if (busy) return;
+  if (busy) { ctrl?.abort(); return; }  // 取得中に押したら中止
   const tpl = curUrl();
   const kw = $('kw').value.trim();
   if (!tpl || !S.relay) return;
-  if (tpl.includes('{q}') && !kw) { $('kw').focus(); return; }
   $('kw').blur();
   const url = tpl.replace('{q}', encodeURIComponent(kw));
-  busy = true; $('run').disabled = true;
+  const max = S.max > 0 ? S.max : Infinity;
+  busy = true; ctrl = new AbortController();
+  $('run').textContent = '中止';
   $('st').textContent = '読み込み中…';
+  const t0 = Date.now();
+  let lastPaint = 0;
   try {
     const res = await pvCore(cfg()).collect({
-      firstUrl: url, max: S.max, fetchDoc,
-      onProgress: (d, t, c) => { $('st').textContent = `取得中… ${d}/${t === Infinity ? '?' : t}ページ（${c}件）`; }
+      firstUrl: url, max, fetchDoc, signal: ctrl.signal,
+      onProgress: (d, t, c, map) => {
+        const el = Date.now() - t0;
+        const eta = t !== Infinity && d > 1 ? `・残り約${mmss(el / d * (t - d))}` : '';
+        $('st').textContent = `取得中… ${d.toLocaleString()}/${t === Infinity ? '?' : t.toLocaleString()}ページ（${c.toLocaleString()}件・${mmss(el)}${eta}）`;
+        if (Date.now() - lastPaint > 2000) {  // 取得途中の結果も2秒ごとに表示する
+          lastPaint = Date.now(); items = [...map.values()]; $('out').hidden = false; render(Math.max(shown, PAGE));
+        }
+      }
     });
     items = res.items;
-    $('out').hidden = false; render();
-    $('st').textContent = items.length
-      ? `${items.length}件（${res.pages}ページ取得）` + (res.cut ? `。上限${S.max}ページで打ち切りました` : '')
-      : 'PVの数値が見つかりませんでした。設定の「詳細設定」でセレクタを指定してください。';
+    $('out').hidden = false; render(Math.max(shown, PAGE));
+    $('st').textContent = !items.length
+      ? 'PVの数値が見つかりませんでした。設定の「詳細設定」でセレクタを指定してください。'
+      : `${items.length.toLocaleString()}件（${res.pages.toLocaleString()}ページ取得・${mmss(Date.now() - t0)}）`
+        + (res.aborted ? '。途中で中止しました' : res.cut ? `。上限${S.max}ページで打ち切りました` : '');
   } catch (err) {
-    $('st').textContent = 'エラー：' + (err.message === 'Failed to fetch' ? '中継サーバーに接続できません。URLを確認してください。' : err.message);
-  } finally { busy = false; $('run').disabled = false; }
+    $('st').textContent = err.name === 'AbortError' ? '中止しました。'
+      : 'エラー：' + (err.message === 'Failed to fetch' ? '中継サーバーに接続できません。URLを確認してください。' : err.message);
+  } finally { busy = false; ctrl = null; paintForm(false); }
 });
 
 /* ブックマークレット */
