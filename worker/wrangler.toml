@@ -1,3 +1,11 @@
+# 公開用の設定。D1 の database_id は書かない。
+# デプロイは database_id を書いた wrangler.local.toml（.gitignore 済み）で行う：
+#   npx wrangler deploy -c wrangler.local.toml
 name = "pv-sort-relay"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "pv-sort-db"
+database_id = "<D1のdatabase_id>"

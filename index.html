@@ -31,6 +31,10 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .seg.pages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:420px){.seg.pages{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .more{width:100%;margin-top:12px}
+.sync{display:flex;gap:8px;align-items:center;margin-top:4px}
+.sync .st{flex:1;margin:0}
+.sync .btn{min-height:40px;padding:0 14px;font-size:14px}
+ol.res .m span{color:var(--sub);font-weight:400;margin-left:8px}
 .bar label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--sub);min-height:40px;padding:0 6px}
 input[type=checkbox]{width:20px;height:20px}
 ol.res{list-style:none;margin:0;padding:0}
@@ -63,6 +67,17 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
 <h1>PV Sort</h1>
 
 <section class="card" aria-label="検索">
+  <div class="tabs" role="tablist">
+    <button type="button" role="tab" id="tab-saved" data-mode="saved">保存済み（すぐ表示）</button>
+    <button type="button" role="tab" id="tab-live" data-mode="live">サイトで検索（最新）</button>
+  </div>
+
+  <div id="m-saved">
+    <input type="search" id="skw" enterkeyhint="search" autocomplete="off" placeholder="タイトルで絞り込み（空欄で全記事）" aria-label="タイトルで絞り込み">
+    <div class="sync"><p class="st" id="sst" aria-live="polite"></p><button type="button" class="btn sub" id="sync">同期</button></div>
+  </div>
+
+  <div id="m-live">
   <select id="site" aria-label="対象"></select>
   <form class="q" id="qf" style="margin-top:8px">
     <input type="search" id="kw" enterkeyhint="search" autocomplete="off" placeholder="キーワード（空欄で全記事）" aria-label="キーワード">
@@ -78,13 +93,13 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
   </div>
   <p class="hint" id="maxhint"></p>
   <p class="st" id="st" aria-live="polite"></p>
+  </div>
 </section>
 
 <section id="out" hidden>
   <div class="bar">
     <div class="seg" role="group" aria-label="並び順">
-      <button type="button" data-sort="pv" aria-pressed="true">PV順</button>
-      <button type="button" data-sort="orig" aria-pressed="false">掲載順</button>
+      <button type="button" data-sort="pv" aria-pressed="true">PV順</button>      <button type="button" data-sort="orig" aria-pressed="false" id="sort-orig">掲載順</button>
     </div>
     <label><input type="checkbox" id="th" checked> 画像</label>
   </div>
@@ -98,6 +113,9 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
   <label class="f" for="relay">中継サーバーのURL</label>
   <input type="url" id="relay" inputmode="url" autocomplete="off" placeholder="https://pv-sort-relay.example.workers.dev">
   <p class="hint">ブラウザから直接読めないページを取得するためのCloudflare Workersです。ソースはこのリポジトリの <code>worker/</code> にあります。</p>
+  <label class="f" for="rkey">保存済みデータの合言葉</label>
+  <input type="text" id="rkey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Worker の READ_KEY">
+  <p class="hint">「保存済み」を使うときに必要です。収集役（<code>crawler/</code>）が定期的に集めた記事を読み込みます。</p>
   <label class="f" for="nu">一覧ページのURLを追加</label>
   <div class="q">
     <input type="url" id="nu" inputmode="url" autocomplete="off" placeholder="https://example.com/?s={q}">
@@ -217,7 +235,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const S = Object.assign({ relay: '', sites: [], cur: 0, item: '', pv: '', page: '', max: 30, thumbs: true }, store.get('pvsort', {}));
+const S = Object.assign({ relay: '', rkey: '', mode: 'saved', sites: [], cur: 0, item: '', pv: '', page: '', max: 30, thumbs: true }, store.get('pvsort', {}));
 const save = () => store.set('pvsort', S);
 const cfg = () => ({ item: S.item.trim(), pv: S.pv.trim(), page: S.page.trim() });
 const host = u => { try { return new URL(u.replace('{q}', 'q')).hostname.replace(/^www\./, ''); } catch { return u; } };
@@ -276,7 +294,8 @@ segs.forEach(b => b.addEventListener('click', () => { S.max = +b.dataset.max; sa
 /* 結果 */
 let items = [], sortBy = 'pv', busy = false, ctrl = null, shown = 0;
 const PAGE = 500;  // 一度に描画する件数（多すぎるとスマホが重くなる）
-const sorted = () => sortBy === 'pv' ? [...items].sort((a, b) => b.pv - a.pv) : items;
+const sorted = () => sortBy === 'pv' ? [...items].sort((a, b) => b.pv - a.pv)
+  : S.mode === 'saved' ? [...items].sort((a, b) => b.ord - a.ord) : items;  // 保存済みの「新着順」は掲載順キーの大きい順
 const render = (count = PAGE) => {
   const list = sorted();
   const ol = $('res'); ol.innerHTML = '';
@@ -338,11 +357,11 @@ $('qf').addEventListener('submit', async e => {
         const eta = t !== Infinity && d > 1 ? `・残り約${mmss(el / d * (t - d))}` : '';
         $('st').textContent = `取得中… ${d.toLocaleString()}/${t === Infinity ? '?' : t.toLocaleString()}ページ（${c.toLocaleString()}件・${mmss(el)}${eta}）`;
         if (Date.now() - lastPaint > 2000) {  // 取得途中の結果も2秒ごとに表示する
-          lastPaint = Date.now(); items = [...map.values()]; $('out').hidden = false; render(Math.max(shown, PAGE));
+          lastPaint = Date.now(); items = liveItems = [...map.values()]; $('out').hidden = false; render(Math.max(shown, PAGE));
         }
       }
     });
-    items = res.items;
+    items = liveItems = res.items;
     $('out').hidden = false; render(Math.max(shown, PAGE));
     $('st').textContent = !items.length
       ? 'PVの数値が見つかりませんでした。設定の「詳細設定」でセレクタを指定してください。'
@@ -353,6 +372,93 @@ $('qf').addEventListener('submit', async e => {
       : 'エラー：' + (err.message === 'Failed to fetch' ? '中継サーバーに接続できません。URLを確認してください。' : err.message);
   } finally { busy = false; ctrl = null; paintForm(false); }
 });
+
+/* 保存済みデータ：端末内（IndexedDB）に全件を持ち、前回以降に変わった行だけを受け取る */
+let liveItems = [], saved = [];   // saved: { href, title, img, pv, ord, key }（key は絞り込み用に正規化したタイトル）
+const idb = {
+  db: null,
+  open() {
+    return this.db || (this.db = new Promise((res, rej) => {
+      const r = indexedDB.open('pvsort', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('kv');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    }));
+  },
+  async get(k) { const db = await this.open(); return new Promise((res, rej) => { const q = db.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); },
+  async set(k, v) { const db = await this.open(); return new Promise((res, rej) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); },
+};
+const norm = t => String(t || '').normalize('NFKC').toLowerCase();
+// 行は [id, url, title, img, pv, pv_at, ord]
+let local = { rows: new Map(), cursor: { since: 0, after: 0 }, syncedAt: 0 };
+const toItems = () => { saved = [...local.rows.values()].map(r => ({ href: r[1], title: r[2], img: r[3], pv: r[4], ord: r[6], key: norm(r[2]) })); };
+const ago = t => { if (!t) return '未同期'; const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'たった今' : m < 60 ? m + '分前' : m < 1440 ? Math.round(m / 60) + '時間前' : Math.round(m / 1440) + '日前'; };
+const paintSaved = (msg) => {
+  const terms = norm($('skw').value).split(/\s+/).filter(Boolean);
+  if (S.mode === 'saved') {
+    items = terms.length ? saved.filter(x => terms.every(t => x.key.includes(t))) : saved;
+    $('out').hidden = !saved.length; render();
+  }
+  $('sst').textContent = msg || (!S.relay || !S.rkey ? '下の「設定」で中継サーバーのURLと合言葉を入れてください。'
+    : `${saved.length.toLocaleString()}件中 ${items.length.toLocaleString()}件・同期 ${ago(local.syncedAt)}`);
+};
+let syncing = false;
+const sync = async () => {
+  if (syncing || !S.relay || !S.rkey) { paintSaved(); return; }
+  syncing = true; $('sync').disabled = true;
+  try {
+    let cur = local.cursor, got = 0, more = true;
+    while (more) {
+      const q = `?since=${cur.since}&after=${cur.after}&limit=5000`;
+      const r = await fetch(S.relay.replace(/\/$/, '') + '/api/sync' + q, { headers: { 'X-Key': S.rkey } });
+      if (r.status === 401) throw new Error('合言葉が違います');
+      if (!r.ok) throw new Error('同期に失敗しました（' + r.status + '）');
+      const d = await r.json();
+      d.rows.forEach(row => local.rows.set(row[0], row));
+      got += d.rows.length; cur = d.cursor; more = !!d.next;
+      if (more) paintSaved(`同期中… ${local.rows.size.toLocaleString()}件`);
+    }
+    local.cursor = cur; local.syncedAt = Date.now();
+    toItems();
+    await idb.set('data', { rows: [...local.rows.values()], cursor: local.cursor, syncedAt: local.syncedAt }).catch(() => {});
+    paintSaved();
+  } catch (e) {
+    paintSaved('同期エラー：' + (e.message === 'Failed to fetch' ? '中継サーバーに接続できません' : e.message));
+  } finally { syncing = false; $('sync').disabled = false; }
+};
+let ft;
+$('skw').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(() => paintSaved(), 150); });
+$('skw').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('skw').blur(); } });
+$('sync').addEventListener('click', sync);
+$('rkey').value = S.rkey;
+$('rkey').addEventListener('change', e => {
+  S.rkey = e.target.value.trim(); save();
+  local = { rows: new Map(), cursor: { since: 0, after: 0 }, syncedAt: 0 }; toItems(); sync();  // 合言葉を変えたら全件取り直す
+});
+
+/* モード切り替え */
+const setMode = m => {
+  S.mode = m; save();
+  ['saved', 'live'].forEach(x => {
+    $('tab-' + x).setAttribute('aria-selected', String(x === m));
+    $('m-' + x).hidden = x !== m;
+  });
+  $('sort-orig').textContent = m === 'saved' ? '新着順' : '掲載順';
+  if (m === 'saved') paintSaved();
+  else { items = liveItems; $('out').hidden = !items.length; if (items.length) render(); }
+};
+$('tab-saved').addEventListener('click', () => setMode('saved'));
+$('tab-live').addEventListener('click', () => setMode('live'));
+
+(async () => {
+  // ブラウザが容量不足のときにデータを消さないよう頼む（許可されなくても動く）
+  try { await navigator.storage?.persist?.(); } catch {}
+  try {
+    const d = await idb.get('data');
+    if (d) local = { rows: new Map(d.rows.map(r => [r[0], r])), cursor: d.cursor, syncedAt: d.syncedAt };
+  } catch {}
+  toItems(); setMode(S.mode);
+  if (Date.now() - local.syncedAt > 10 * 60000) sync();  // 前回から10分以上たっていれば差分を取りに行く
+})();
 
 /* ブックマークレット */
 const paintCode = () => { $('bm').value = 'javascript:' + encodeURIComponent(SRC.replace('__CFG__', () => JSON.stringify(cfg()))).replace(/'/g, '%27'); };

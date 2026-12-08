@@ -1,0 +1,36 @@
+# 一覧ページを定期的に巡回して、記事とPVを保存する（crawler/crawl.js）。
+# 対象URLと鍵は Secrets（LIST_URL / API_BASE / INGEST_KEY）にだけ置く。ログには件数しか出さない。
+name: crawl
+
+on:
+  schedule:
+    - cron: '23 */6 * * *'   # 6時間ごと（UTC）
+  workflow_dispatch:
+
+concurrency:
+  group: crawl
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  crawl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crawler/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: crawler
+      - run: node crawl.js
+        working-directory: crawler
+        env:
+          LIST_URL: ${{ secrets.LIST_URL }}
+          API_BASE: ${{ secrets.API_BASE }}
+          INGEST_KEY: ${{ secrets.INGEST_KEY }}
+          SITE_CFG: ${{ secrets.SITE_CFG }}

@@ -1,0 +1,7 @@
+{
+  "name": "pv-sort-crawler",
+  "private": true,
+  "description": "一覧ページを巡回してPVを保存する収集役",
+  "scripts": { "crawl": "node crawl.js" },
+  "dependencies": { "jsdom": "^26.1.0" }
+}

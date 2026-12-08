@@ -1,0 +1,109 @@
+// PV Sort 収集役：一覧ページを巡回して記事（タイトル・画像・PV）を D1 に保存する。
+// GitHub Actions で定期実行する。公開リポジトリのログは誰でも読めるので、URLやタイトルは出力しない（件数だけ）。
+//
+// 環境変数（GitHub の Secrets から渡す）:
+//   LIST_URL   … 一覧の1ページ目のURL（全記事が並ぶ一覧。例：https://example.com/?s= ）
+//   API_BASE   … Worker のURL
+//   INGEST_KEY … Worker に書き込むための鍵
+// 調整用（省略可）:
+//   HEAD=30     毎回取り直す先頭ページ数（新着と、PVが伸びやすい新しめの記事）
+//   BACKFILL=600 初回取り込みで1回に進めるページ数
+//   ROTATE=250  初回取り込みが終わった後、古いページを1回に巡回するページ数
+//   CONC=2      同時に取得する数
+//   SITE_CFG    詳細設定（JSON：{"item":"","pv":"","page":""}）
+const fs = require('fs');
+const path = require('path');
+const { JSDOM } = require('jsdom');
+
+const env = k => process.env[k] || '';
+const num = (k, d) => parseInt(env(k), 10) || d;
+const HEAD = num('HEAD', 30), BACKFILL = num('BACKFILL', 600), ROTATE = num('ROTATE', 250), CONC = num('CONC', 2);
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const pvCore = new Function(fs.readFileSync(path.join(__dirname, '..', 'core.js'), 'utf8') + '\nreturn pvCore;')();
+const core = pvCore(JSON.parse(env('SITE_CFG') || '{}'));
+
+const fetchDoc = async (u, tries = 3) => {
+  for (let i = 1; ; i++) {
+    try {
+      const r = await fetch(u, { headers: { 'User-Agent': UA, 'Accept': 'text/html' }, redirect: 'follow' });
+      if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+      const dom = new JSDOM(await r.text(), { url: r.url });
+      return { doc: dom.window.document, base: r.url, close: () => dom.window.close() };
+    } catch (e) {
+      if (i >= tries) throw e;
+      await sleep(2000 * i);
+    }
+  }
+};
+
+const api = async (p, opt = {}) => {
+  const r = await fetch(env('API_BASE').replace(/\/$/, '') + p, {
+    ...opt, headers: { 'Authorization': 'Bearer ' + env('INGEST_KEY'), 'Content-Type': 'application/json' },
+  });
+  if (!r.ok) throw new Error('API ' + p + ' ' + r.status);
+  return r.json();
+};
+
+(async () => {
+  for (const k of ['LIST_URL', 'API_BASE', 'INGEST_KEY']) if (!env(k)) throw new Error(k + ' が未設定です');
+  const runStart = Date.now();
+  const state = await api('/api/state');
+  state.epoch = state.epoch || runStart;          // 初回取り込みの掲載順キーの基準
+  if (state.backfillNext === undefined) state.backfillNext = HEAD + 1;
+
+  const first = await fetchDoc(env('LIST_URL'));
+  const pg = core.pager(first.doc, first.base);
+  const last = Number.isFinite(pg.last) ? pg.last : HEAD;
+  const pageUrl = n => n === 1 ? env('LIST_URL') : pg.url(n);
+
+  // 今回取得するページ： 先頭 HEAD ページ ＋（初回取り込み中なら続き、終わっていれば古いページの巡回）
+  const pages = [];
+  for (let n = 1; n <= Math.min(HEAD, last); n++) pages.push(n);
+  let mode, from, to;
+  if (state.backfillNext > 0) {
+    mode = 'backfill'; from = Math.max(HEAD + 1, state.backfillNext - 3); to = Math.min(last, from + BACKFILL - 1);
+    state.backfillNext = to >= last ? 0 : to + 1;
+  } else {
+    mode = 'rotate'; from = Math.max(HEAD + 1, state.rotNext || HEAD + 1); if (from > last) from = HEAD + 1;
+    to = Math.min(last, from + ROTATE - 1);
+    state.rotNext = to >= last ? HEAD + 1 : to + 1;
+  }
+  for (let n = from; n <= to; n++) pages.push(n);
+
+  // 掲載順キー：先頭は今回の時刻から、それ以外は初回の基準時刻から、並び順の分だけ引く
+  const perPage = core.parse(first.doc, first.base).length || 10;
+  first.close();
+  let buf = [], sent = 0, changed = 0, fetched = 0, failed = 0, found = 0;
+  const flush = async (force) => {
+    while (buf.length >= 200 || (force && buf.length)) {
+      const chunk = buf.splice(0, 200);
+      const r = await api('/api/ingest', { method: 'POST', body: JSON.stringify({ items: chunk }) });
+      sent += r.received; changed += r.changed;
+    }
+  };
+  const queue = [...pages];
+  const worker = async () => {
+    while (queue.length) {
+      const n = queue.shift();
+      try {
+        const r = await fetchDoc(pageUrl(n));
+        const items = core.parse(r.doc, r.base);
+        r.close();
+        const base = n <= HEAD ? runStart : state.epoch;
+        items.forEach((x, i) => buf.push({ url: x.href, title: x.title, img: x.img, pv: x.pv, ord: base - ((n - 1) * perPage + i) }));
+        found += items.length; fetched++;
+        await flush(false);
+      } catch (e) { failed++; }
+      await sleep(300);
+    }
+  };
+  await Promise.all(Array.from({ length: CONC }, worker));
+  await flush(true);
+  await api('/api/state', { method: 'POST', body: JSON.stringify(state) });
+
+  const sec = Math.round((Date.now() - runStart) / 1000);
+  console.log(`mode=${mode} pages=${pages.length} (head ${Math.min(HEAD, last)} + ${from}-${to} of ${last}) fetched=${fetched} failed=${failed} items=${found} sent=${sent} changed=${changed} time=${sec}s next=${mode === 'backfill' ? state.backfillNext : state.rotNext}`);
+  if (fetched === 0) process.exit(1);
+})().catch(e => { console.log('error: ' + (e.message || e.name).replace(/https?:\/\/\S+/g, '<url>')); process.exit(1); });
