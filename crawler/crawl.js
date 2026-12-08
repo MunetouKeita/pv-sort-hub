@@ -10,6 +10,7 @@
 //   BACKFILL=600 初回取り込みで1回に進めるページ数
 //   ROTATE=250  初回取り込みが終わった後、古いページを1回に巡回するページ数
 //   CONC=2      同時に取得する数
+//   WRITE_LIMIT=95000 D1 の1日（UTC）の書き込み行数の上限の目安。無料枠は10万行。超えそうなら取り込むページを減らす
 //   SITE_CFG    詳細設定（JSON：{"item":"","pv":"","page":""}）
 const fs = require('fs');
 const path = require('path');
@@ -18,6 +19,8 @@ const { JSDOM } = require('jsdom');
 const env = k => process.env[k] || '';
 const num = (k, d) => parseInt(env(k), 10) || d;
 const HEAD = num('HEAD', 30), BACKFILL = num('BACKFILL', 600), ROTATE = num('ROTATE', 250), CONC = num('CONC', 2);
+const WRITE_LIMIT = num('WRITE_LIMIT', 95000);
+const WRITES_PER_ROW = 3, WRITES_PER_PAGE = 30, HEAD_RESERVE = 3000;  // 1行の追加・更新でインデックス分も含め約3行書く
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -50,6 +53,10 @@ const api = async (p, opt = {}) => {
   for (const k of ['LIST_URL', 'API_BASE', 'INGEST_KEY']) if (!env(k)) throw new Error(k + ' が未設定です');
   const runStart = Date.now();
   const state = await api('/api/state');
+  const usedWrites = (state._changedToday || 0) * WRITES_PER_ROW;
+  delete state._changedToday;
+  // 今日の書き込み枠の残りから、先頭ページ以外に使えるページ数を決める
+  const budget = Math.max(0, Math.floor((WRITE_LIMIT - usedWrites - HEAD_RESERVE) / WRITES_PER_PAGE));
   state.epoch = state.epoch || runStart;          // 初回取り込みの掲載順キーの基準
   if (state.backfillNext === undefined) state.backfillNext = HEAD + 1;
 
@@ -64,12 +71,12 @@ const api = async (p, opt = {}) => {
   let mode, from, to;
   const prev = { backfillNext: state.backfillNext, rotNext: state.rotNext };
   if (state.backfillNext > 0) {
-    mode = 'backfill'; from = Math.max(HEAD + 1, state.backfillNext - 3); to = Math.min(last, from + BACKFILL - 1);
-    state.backfillNext = to >= last ? 0 : to + 1;
+    mode = 'backfill'; from = Math.max(HEAD + 1, state.backfillNext - 3); to = Math.min(last, from + Math.min(BACKFILL, budget) - 1);
+    state.backfillNext = to < from ? prev.backfillNext : to >= last ? 0 : to + 1;
   } else {
     mode = 'rotate'; from = Math.max(HEAD + 1, state.rotNext || HEAD + 1); if (from > last) from = HEAD + 1;
-    to = Math.min(last, from + ROTATE - 1);
-    state.rotNext = to >= last ? HEAD + 1 : to + 1;
+    to = Math.min(last, from + Math.min(ROTATE, budget) - 1);
+    state.rotNext = to < from ? prev.rotNext : to >= last ? HEAD + 1 : to + 1;
   }
   for (let n = from; n <= to; n++) pages.push(n);
 
@@ -115,6 +122,6 @@ const api = async (p, opt = {}) => {
   await api('/api/state', { method: 'POST', body: JSON.stringify(state) });
 
   const sec = Math.round((Date.now() - runStart) / 1000);
-  console.log(`mode=${mode} pages=${pages.length} (head ${Math.min(HEAD, last)} + ${from}-${to} of ${last}) fetched=${fetched} failed=${failed} items=${found} sent=${sent} changed=${changed} time=${sec}s next=${mode === 'backfill' ? state.backfillNext : state.rotNext}${ingestErr ? ' ingest_error=' + ingestErr : ''}`);
+  console.log(`mode=${mode} pages=${pages.length} (head ${Math.min(HEAD, last)} + ${from}-${to} of ${last}) fetched=${fetched} failed=${failed} items=${found} sent=${sent} changed=${changed} time=${sec}s budget_pages=${budget} used_writes_before=${usedWrites} next=${mode === 'backfill' ? state.backfillNext : state.rotNext}${ingestErr ? ' ingest_error=' + ingestErr : ''}`);
   if (fetched === 0) process.exit(1);
 })().catch(e => { console.log('error: ' + (e.message || e.name).replace(/https?:\/\/\S+/g, '<url>')); process.exit(1); });

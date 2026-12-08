@@ -38,7 +38,8 @@ export default {
       if (url.pathname === '/api/state') {
         if (req.method === 'GET') {
           const row = await env.DB.prepare("SELECT v FROM meta WHERE k = 'state'").first();
-          return json(row ? JSON.parse(row.v) : {});
+          const used = await env.DB.prepare('SELECT v FROM meta WHERE k = ?1').bind(usageKey()).first();
+          return json({ ...(row ? JSON.parse(row.v) : {}), _changedToday: Number(used?.v) || 0 });
         }
         await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('state', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(await req.json())).run();
         return json({ ok: true });
@@ -68,6 +69,8 @@ export default {
   },
 };
 
+const usageKey = () => 'changed:' + new Date().toISOString().slice(0, 10);
+
 // 記事をまとめて書き込む。PV・タイトル・画像が変わった行だけ更新する（変わらない行は書き込まない）。
 async function ingest(env, body) {
   const now = Date.now();
@@ -83,6 +86,8 @@ async function ingest(env, body) {
     const res = await env.DB.batch(batch.slice(i, i + 100));
     changed += res.reduce((s, r) => s + (r.meta?.changes || 0), 0);
   }
+  // その日（UTC）に変更した行数を数えておく。収集役が D1 の書き込み枠の残りを見積もるのに使う
+  if (changed) await env.DB.prepare("INSERT INTO meta (k, v) VALUES (?1, ?2) ON CONFLICT(k) DO UPDATE SET v = CAST(meta.v AS INTEGER) + ?2").bind(usageKey(), changed).run();
   return { received: items.length, changed };
 }
 
