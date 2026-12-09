@@ -1,6 +1,7 @@
 // PV Sort 中継サーバー＋データAPI（Cloudflare Workers + D1）
 //
 // GET  /?url=...          … 一覧ページのHTMLを取得して返す（中継）。PC版のHTMLを取るためデスクトップのUAを送る
+// GET  /img?url=...       … サムネイル画像を取得して返す（中継）。画像以外は返さない
 // GET  /api/sync          … 保存済みの記事を差分で返す（ハブ用。ヘッダー X-Key に READ_KEY）
 // POST /api/ingest        … 収集した記事を書き込む（収集役用。Authorization: Bearer INGEST_KEY）
 // GET/POST /api/state     … 収集の進み具合を読み書きする（収集役用。同上）
@@ -61,6 +62,14 @@ export default {
     const hosts = list(env.ALLOW_HOSTS).map(h => h.toLowerCase());
     const ok = /^https?:$/.test(target.protocol) && hosts.some(h => target.hostname === h || target.hostname.endsWith('.' + h));
     if (!ok) return new Response('host not allowed', { status: 403, headers: cors });
+
+    // サムネイル画像の中継（スマホから対象サイトへ直接アクセスしないため）。画像以外は返さない
+    if (url.pathname === '/img') {
+      const r = await fetch(target.href, { headers: { 'User-Agent': UA, 'Accept': 'image/avif,image/webp,image/*;q=0.8' }, redirect: 'follow', cf: { cacheTtl: 604800, cacheEverything: true } });
+      const type = r.headers.get('Content-Type') || '';
+      if (!r.ok || !type.startsWith('image/')) return new Response('not an image', { status: r.ok ? 415 : r.status, headers: cors });
+      return new Response(r.body, { headers: { ...cors, 'Content-Type': type, 'Cache-Control': 'public, max-age=604800' } });
+    }
     const r = await fetch(target.href, { headers: { 'User-Agent': UA, 'Accept': 'text/html' }, redirect: 'follow', cf: { cacheTtl: 300, cacheEverything: true } });
     return new Response(r.body, {
       status: r.status,

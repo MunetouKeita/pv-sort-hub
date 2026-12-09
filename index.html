@@ -31,6 +31,7 @@ input:focus-visible,button:focus-visible,a:focus-visible,select:focus-visible{ou
 .seg.pages{display:grid;grid-template-columns:repeat(6,minmax(0,1fr))}
 @media(max-width:420px){.seg.pages{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .more{width:100%;margin-top:12px}
+.chk{display:flex;align-items:center;gap:8px;min-height:44px;margin-top:8px;font-size:15px}
 .sync{display:flex;gap:8px;align-items:center;margin-top:4px}
 .sync .st{flex:1;margin:0}
 .sync .btn{min-height:40px;padding:0 14px;font-size:14px}
@@ -113,6 +114,8 @@ code{font-size:13px;background:var(--bg);border:1px solid var(--line);border-rad
   <label class="f" for="relay">中継サーバーのURL</label>
   <input type="url" id="relay" inputmode="url" autocomplete="off" placeholder="https://pv-sort-relay.example.workers.dev">
   <p class="hint">ブラウザから直接読めないページを取得するためのCloudflare Workersです。ソースはこのリポジトリの <code>worker/</code> にあります。</p>
+  <label class="chk"><input type="checkbox" id="imgproxy"> サムネイルも中継サーバー経由で読み込む</label>
+  <p class="hint">オンにすると、スマホから対象サイトへ直接アクセスするのは記事を開いたときだけになります。</p>
   <label class="f" for="rkey">保存済みデータの合言葉</label>
   <input type="text" id="rkey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Worker の READ_KEY">
   <p class="hint">「保存済み」を使うときに必要です。収集役（<code>crawler/</code>）が定期的に集めた記事を読み込みます。</p>
@@ -235,7 +238,7 @@ const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const S = Object.assign({ relay: '', rkey: '', mode: 'saved', sites: [], cur: 0, item: '', pv: '', page: '', max: 30, thumbs: true }, store.get('pvsort', {}));
+const S = Object.assign({ relay: '', rkey: '', mode: 'saved', sites: [], cur: 0, item: '', pv: '', page: '', max: 30, thumbs: true, imgProxy: true }, store.get('pvsort', {}));
 const save = () => store.set('pvsort', S);
 const cfg = () => ({ item: S.item.trim(), pv: S.pv.trim(), page: S.page.trim() });
 const host = u => { try { return new URL(u.replace('{q}', 'q')).hostname.replace(/^www\./, ''); } catch { return u; } };
@@ -308,7 +311,12 @@ const render = (count = PAGE) => {
     const li = document.createElement('li');
     const a = document.createElement('a'); a.href = x.href; a.target = '_blank'; a.rel = 'noopener noreferrer';
     const r = document.createElement('span'); r.className = 'r'; r.textContent = i + 1;
-    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.referrerPolicy = 'no-referrer'; if (x.img) img.src = x.img;
+    const img = document.createElement('img'); img.loading = 'lazy'; img.alt = ''; img.referrerPolicy = 'no-referrer';
+    if (x.img) {
+      // 中継経由：crossOrigin を付けると Origin ヘッダーが送られ、Worker の呼び出し元確認を通る。中継が未設定なら読み込まない
+      if (S.imgProxy) { if (S.relay) { img.crossOrigin = 'anonymous'; img.src = S.relay.replace(/\/$/, '') + '/img?url=' + encodeURIComponent(x.img); } }
+      else img.src = x.img;
+    }
     const d = document.createElement('div');
     const t = document.createElement('div'); t.className = 't'; t.textContent = x.title || x.href;
     const m = document.createElement('div'); m.className = 'm'; m.textContent = 'PV ' + x.pv.toLocaleString();
@@ -429,6 +437,8 @@ let ft;
 $('skw').addEventListener('input', () => { clearTimeout(ft); ft = setTimeout(() => paintSaved(), 150); });
 $('skw').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('skw').blur(); } });
 $('sync').addEventListener('click', sync);
+$('imgproxy').checked = S.imgProxy;
+$('imgproxy').addEventListener('change', e => { S.imgProxy = e.target.checked; save(); if (items.length) render(Math.max(shown, PAGE)); });
 $('rkey').value = S.rkey;
 $('rkey').addEventListener('change', e => {
   S.rkey = e.target.value.trim(); save();

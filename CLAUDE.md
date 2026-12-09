@@ -20,6 +20,7 @@
 - `index.html` … 生成物。GitHub Pages で配信される。**直接編集しない。**
 - `worker/worker.js` … Cloudflare Workers。
   - `/?url=` 中継：`ALLOW_HOSTS` のホストだけを、`ALLOW_ORIGIN` からの呼び出しにだけ返す。PC版のHTMLを取るためデスクトップのUAを送る（モバイル版のHTMLにはPVが載らないサイトがある）。
+  - `/img?url=` 画像の中継：中継と同じ許可条件で、`image/*` だけを返す（1週間キャッシュ）。ハブはサムネイルを `crossOrigin = 'anonymous'` で読み込み、Origin ヘッダーを付けて確認を通す。スマホから対象サイトへ直接アクセスするのを記事を開くときだけにするため（設定でオフにできる）。
   - `/api/sync`（ヘッダー `X-Key: READ_KEY`）：`updated_at` が前回のカーソルより新しい行だけを返す差分同期。
   - `/api/ingest`・`/api/state`（`Authorization: Bearer INGEST_KEY`）：収集役が書き込む。PV・タイトル・画像が変わった行だけ更新する。
 - `worker/schema.sql` … D1 のテーブル定義（`posts`、`meta`）。
